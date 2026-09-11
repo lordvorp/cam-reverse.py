@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import array
-
 
 def load_whisper(model_size: str):
     try:
@@ -16,9 +14,17 @@ def load_whisper(model_size: str):
 
 
 def transcribe_pcm16(model, pcm16: bytes, *, sample_rate: int = 8000) -> str:
-    samples = array.array("h")
-    samples.frombytes(pcm16)
-    audio = [sample / 32768.0 for sample in samples]
+    import numpy as np
+
+    audio = np.frombuffer(pcm16, dtype="<i2").astype(np.float32) / 32768.0
+    if sample_rate != 16000 and audio.size:
+        output_length = round(audio.size * 16000 / sample_rate)
+        source_positions = np.arange(audio.size, dtype=np.float64)
+        target_positions = np.arange(output_length, dtype=np.float64) * (
+            sample_rate / 16000
+        )
+        audio = np.interp(target_positions, source_positions, audio).astype(np.float32)
+
     segments, _info = model.transcribe(
         audio,
         language="en",

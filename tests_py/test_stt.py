@@ -1,11 +1,15 @@
 from types import SimpleNamespace
 
+import numpy as np
+
 from cam_reverse import stt
 
 
 class FakeModel:
     def transcribe(self, audio, **kwargs):
-        # audio is float32 numpy-like; return iterable of segments
+        assert isinstance(audio, np.ndarray)
+        assert audio.dtype == np.float32
+        assert len(audio) == 16000
         assert kwargs.get("language") in (None, "en")
         return [SimpleNamespace(text=" hello world ")], SimpleNamespace()
 
