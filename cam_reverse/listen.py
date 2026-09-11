@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from . import settings
@@ -62,23 +63,47 @@ async def _process_audio(
     vad: EnergyVad,
     whisper_model: Any,
     chat: OllamaChat,
+    transcribe: Callable[[bytes], str] | None = None,
 ) -> None:
-    while True:
-        payload = await queue.get()
-        data = payload.get("data") if isinstance(payload, dict) else payload
-        if not data:
-            continue
-        try:
-            utterances = vad.feed(alaw_to_pcm16(data))
-        except Exception as exc:
-            logger.warning(f"Audio processing failed: {exc}")
-            continue
-        for pcm16 in utterances:
-            await handle_utterance_pcm(
-                pcm16,
-                whisper_model=whisper_model,
-                chat=chat,
-            )
+    utterance_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
+
+    async def process_utterances() -> None:
+        while True:
+            pcm16 = await utterance_queue.get()
+            if transcribe is None:
+                await handle_utterance_pcm(
+                    pcm16,
+                    whisper_model=whisper_model,
+                    chat=chat,
+                )
+            else:
+                await process_utterance(
+                    pcm16,
+                    transcribe=transcribe,
+                    chat=chat,
+                )
+
+    utterance_task = asyncio.create_task(process_utterances())
+    try:
+        while True:
+            payload = await queue.get()
+            data = payload.get("data") if isinstance(payload, dict) else payload
+            if not data:
+                continue
+            try:
+                utterances = vad.feed(alaw_to_pcm16(data))
+            except Exception as exc:
+                logger.warning(f"Audio processing failed: {exc}")
+                continue
+            for pcm16 in utterances:
+                try:
+                    utterance_queue.put_nowait(pcm16)
+                except asyncio.QueueFull:
+                    logger.warning("Dropping utterance while speech processing is busy")
+    finally:
+        utterance_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await utterance_task
 
 
 async def run_listen(
@@ -93,14 +118,33 @@ async def run_listen(
     vad = EnergyVad()
     queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=500)
     sessions: dict[str, Session] = {}
+    selected_dev_id: str | None = None
 
-    asyncio.create_task(
+    process_task = asyncio.create_task(
         _process_audio(queue, vad=vad, whisper_model=model, chat=chat)
     )
 
+    def log_process_failure(task: asyncio.Task[None]) -> None:
+        try:
+            exc = task.exception()
+        except asyncio.CancelledError:
+            return
+        if exc is not None:
+            logger.error(f"Audio processor stopped unexpectedly: {exc}")
+
+    process_task.add_done_callback(log_process_failure)
+
     def on_discover(rinfo: tuple[str, int], dev: DevSerial) -> None:
+        nonlocal selected_dev_id
+        if selected_dev_id is not None and dev.dev_id != selected_dev_id:
+            logger.info(
+                f"Ignoring camera {dev.dev_id}; listening to "
+                f"{selected_dev_id}"
+            )
+            return
         if dev.dev_id in sessions:
             return
+        selected_dev_id = dev.dev_id
 
         cam_ip = rinfo[0]
         logger.info(f"Discovered camera {dev.dev_id} at {cam_ip}")
@@ -136,4 +180,9 @@ async def run_listen(
     discovery = discover_devices(settings.config.get("discovery_ips", []))
     discovery.on("discover", on_discover)
     logger.info("Listening for camera speech")
-    await asyncio.Event().wait()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        process_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await process_task

@@ -33,7 +33,11 @@ Layered, with each layer talking to the next through a tiny synchronous `EventEm
 2. **`session.py`** — `make_session(Handlers, dev, addr, on_login, timeout_ms)` opens a per-camera connected UDP datagram endpoint, drives the handshake (`P2pRdy` → `ConnectUser` → ticket), and runs two asyncio timer tasks: keepalive/timeout (`P2PAlive`) and Drw retransmit. Owns the `Session` object (ticket, `outgoing_command_id`, `unacked_drw`, in-progress `cur_image`). Emits `login`, `frame`, `audio`, `ListWifi`, `disconnect`.
 3. **`handlers.py`** (incoming) / **`impl.py`** (outgoing) — the actual packet codecs.
 
-The three consumers (`http_server.py`, `pair.py`, `capture_single.py`) are the same shape: call `discover_devices`, `make_session` on `discover`, then subscribe to the session's events. They differ only in `on_login` and what they do with frames. `make_session` returns synchronously and schedules the UDP endpoint as a task, so a caller can attach event handlers before the endpoint comes up on the next loop turn.
+The consumers (`http_server.py`, `pair.py`, `capture_single.py`, `audio_only.py`,
+and `listen.py`) share the same discovery/session shape. The `audio` command
+drains microphone packets; `listen` decodes A-law, runs VAD/STT, and chats with
+Ollama. `make_session` returns synchronously so handlers can be attached before
+the UDP endpoint starts on the next loop turn.
 
 ### Packet model
 

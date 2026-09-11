@@ -40,7 +40,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_audio = sub.add_parser("audio", help="start audio-only processor")
     p_audio.add_argument("--out-dir", help="directory to write raw audio chunks")
-    p_audio.add_argument("--log-level", default=None)
+    p_audio.add_argument("--log-level", default="info")
     p_audio.add_argument("--discovery_ip", help="Camera discovery IP address")
 
     p_listen = sub.add_parser("listen", help="camera mic → STT → Ollama chat")
@@ -101,8 +101,7 @@ def main(argv=None) -> None:
     elif args.command == "audio":
         if args.discovery_ip is not None:
             settings.config["discovery_ips"] = [args.discovery_ip]
-        if args.log_level is not None:
-            build_logger(args.log_level, None)
+        build_logger(args.log_level, None)
         logger.info(startup_line())
         try:
             asyncio.run(audio_main(out_dir=args.out_dir))

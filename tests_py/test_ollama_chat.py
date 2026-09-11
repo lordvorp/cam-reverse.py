@@ -37,6 +37,43 @@ async def test_ask_returns_assistant_text(fake_ollama):
 
 
 @pytest.mark.asyncio
+async def test_ask_sends_prior_turns(unused_tcp_port):
+    requests = []
+
+    async def chat_handler(request):
+        body = await request.json()
+        requests.append(body["messages"])
+        reply = "first reply" if len(requests) == 1 else "second reply"
+        return web.json_response(
+            {"message": {"role": "assistant", "content": reply}}
+        )
+
+    app = web.Application()
+    app.router.add_post("/api/chat", chat_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", unused_tcp_port)
+    await site.start()
+    try:
+        chat = OllamaChat(
+            f"http://127.0.0.1:{unused_tcp_port}/",
+            "qwen3:4b",
+            "You are helpful.",
+        )
+        assert await chat.ask("first question") == "first reply"
+        assert await chat.ask("second question") == "second reply"
+    finally:
+        await runner.cleanup()
+
+    assert requests[1] == [
+        {"role": "system", "content": "You are helpful."},
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "first reply"},
+        {"role": "user", "content": "second question"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_empty_input_skips(fake_ollama):
     chat = OllamaChat(fake_ollama, "qwen3:4b", "sys")
     assert await chat.ask("   ") is None
