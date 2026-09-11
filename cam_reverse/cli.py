@@ -11,6 +11,8 @@ from .http_server import serve_http
 from .logger import build_logger, logger
 from .version import startup_line
 from .pair import pair
+from .audio_only import main as audio_main
+from .listen import run_listen
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -35,6 +37,23 @@ def _build_parser() -> argparse.ArgumentParser:
     p_frame.add_argument("--log_level", default="info", help="Set log level")
     p_frame.add_argument("--discovery_ip", default="192.168.1.255", help="Camera discovery IP address")
     p_frame.add_argument("--out", required=True, help="Path for output file")
+
+    p_audio = sub.add_parser("audio", help="start audio-only processor")
+    p_audio.add_argument("--out-dir", help="directory to write raw audio chunks")
+    p_audio.add_argument("--log-level", default=None)
+    p_audio.add_argument("--discovery_ip", help="Camera discovery IP address")
+
+    p_listen = sub.add_parser("listen", help="camera mic → STT → Ollama chat")
+    p_listen.add_argument("--config_file")
+    p_listen.add_argument("--discovery_ip")
+    p_listen.add_argument("--log_level", "--log-level", dest="log_level")
+    p_listen.add_argument("--ollama-url", default="http://cypher:11434")
+    p_listen.add_argument("--ollama-model", default="qwen3:4b")
+    p_listen.add_argument("--whisper-model", default="tiny")
+    p_listen.add_argument(
+        "--system-prompt",
+        default="You are a concise helpful assistant.",
+    )
 
     return parser
 
@@ -76,6 +95,42 @@ def main(argv=None) -> None:
         logger.info(startup_line())
         try:
             asyncio.run(capture_single(args.discovery_ip, args.out))
+        except KeyboardInterrupt:
+            pass
+
+    elif args.command == "audio":
+        if args.discovery_ip is not None:
+            settings.config["discovery_ips"] = [args.discovery_ip]
+        if args.log_level is not None:
+            build_logger(args.log_level, None)
+        logger.info(startup_line())
+        try:
+            asyncio.run(audio_main(out_dir=args.out_dir))
+        except KeyboardInterrupt:
+            pass
+
+    elif args.command == "listen":
+        if args.config_file is not None:
+            settings.load_config(args.config_file)
+        if args.discovery_ip is not None:
+            settings.config["discovery_ips"] = [args.discovery_ip]
+        if args.log_level is not None:
+            settings.config["logging"]["level"] = args.log_level
+
+        build_logger(
+            settings.config["logging"]["level"],
+            settings.config["logging"].get("use_color"),
+        )
+        logger.info(startup_line())
+        try:
+            asyncio.run(
+                run_listen(
+                    args.ollama_url,
+                    args.ollama_model,
+                    args.whisper_model,
+                    args.system_prompt,
+                )
+            )
         except KeyboardInterrupt:
             pass
 
