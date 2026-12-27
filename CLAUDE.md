@@ -20,7 +20,14 @@ python3 -m venv .venv
 cam-reverse.py http_server --config_file config.yml   # MJPEG UI on :5000
 cam-reverse.py pair --ssid <SSID> --password <PW>      # while on the camera's AP
 cam-reverse.py frame --discovery_ip <IP> --out out.jpg
+cam-reverse.py sd info|settime|record|list --discovery_ip <IP>
+cam-reverse.py sd download --all --out recordings/   # MP4 via ffmpeg, else raw .mjpeg
 ```
+
+The `sd` commands need the HTTP server stopped: while it holds a session the
+camera does not answer a second client's discovery, and control replies are lost
+while live video streams. The camera clock resets to 1970 on power-up and nothing
+records until it is set (`sd record` does this first).
 
 `cam-reverse.py` (installed command), `python cam-reverse.py` (root launcher, no
 install needed) and `python -m cam_reverse` are equivalent entry points.

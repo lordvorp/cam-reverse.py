@@ -1,17 +1,19 @@
 """Incoming packet handlers + payload parsers. Port of ``handlers.ts``."""
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from typing import List
 
 from . import settings
 from .crypto import xq_bytes_dec
-from .datatypes import Commands, CommandsByValue, ControlCommands
+from .datatypes import Commands, CommandsByValue, ControlCommands, ControlCommandsByValue
 from .dataview import DV
 from .impl import DevSerial, SendListWifi, SendUsrChk, create_P2pRdy
 from .logger import logger
+from .probes import PROBE_ACK_NAMES, record_probe_ack
 
-_ControlByValue = {v: k for k, v in ControlCommands.items()}
+_ControlByValue = ControlCommandsByValue
 
 
 def not_impl(session, dv: DV, rinfo=None) -> None:
@@ -117,6 +119,86 @@ def parse_list_wifi(dv: DV) -> List[WifiListItem]:
     return items
 
 
+@dataclass
+class SdFile:
+    name: str
+    size: int
+
+
+@dataclass
+class SdFileList:
+    files: List[SdFile]
+    page_index: int
+    page_count: int
+    record_count: int
+
+
+def parse_sd_file_list(text: str) -> SdFileList:
+    """Parse the JS-style listing returned by SdRecordFileGet / SdPicFileGet:
+
+        var RecordCount=1;
+        record_name0[0]=0_057544_3_1_0.avi;
+        record_size0[0]=634444;
+    """
+    scalars = {}
+    names = {}
+    sizes = {}
+    for stmt in text.replace("\r", "").replace("\n", "").split(";"):
+        stmt = stmt.strip()
+        if stmt.startswith("var "):
+            stmt = stmt[4:]
+        if "=" not in stmt:
+            continue
+        key, value = (p.strip() for p in stmt.split("=", 1))
+        if "[" in key and key.endswith("]"):
+            arr, idx = key[:-1].split("[", 1)
+            if arr.startswith("record_name"):
+                names[int(idx)] = value
+            elif arr.startswith("record_size"):
+                sizes[int(idx)] = int(value)
+        elif value.lstrip("-").isdigit():
+            scalars[key] = int(value)
+    files = [SdFile(names[i], sizes.get(i, 0)) for i in sorted(names)]
+    return SdFileList(
+        files=files,
+        page_index=scalars.get("PageIndex", 0),
+        page_count=scalars.get("PageCount", 0),
+        record_count=scalars.get("RecordCount", 0),
+    )
+
+
+@dataclass
+class Passthrough:
+    kind: int
+    value: bytes
+
+
+def parse_passthrough(payload: bytes) -> Passthrough:
+    """PassthroughStringPut carries a u32 length and a nested `01 0a` command;
+    after its 12-byte header: u32 (always 1), u32 kind, u32 value length, value.
+    While recording, kind 3 counts seconds and kind 5 carries the saved file name."""
+    if len(payload) < 4 + 12 + 12:
+        return Passthrough(-1, b"")
+    body = payload[4 + 12 :]
+    kind, length = struct.unpack_from("<II", body, 4)
+    return Passthrough(kind, body[12 : 12 + length])
+
+
+_SD_CONTROL_ACKS = {
+    ControlCommands[name]
+    for name in (
+        "SdRecordingNowAck",
+        "SdRecordFileGetAck",
+        "SdPicFileGetAck",
+        "PlaybackStartAck",
+        "PlaybackStopAck",
+        "DatetimeSetAck",
+        "DatetimeGetAck",
+        "PassthroughStringPut",
+    )
+}
+
+
 def create_response_for_control_command(session, dv: DV) -> List[DV]:
     start_type = dv.add(8).read_u16()  # 0xa11 on control
     cmd_id = dv.add(10).read_u16()
@@ -133,6 +215,11 @@ def create_response_for_control_command(session, dv: DV) -> List[DV]:
     if payload_len > rotate_chr:
         # 20 = 16 (header) + 4 (??)
         xq_bytes_dec(dv.add(20), payload_len - 4, rotate_chr)
+
+    body_len = max(0, min(payload_len - 4, dv.byte_length - 20))
+    session.event_emitter.emit("control", cmd_id, bytes(dv.add(20).read_byte_array(body_len)))
+    if cmd_id in _SD_CONTROL_ACKS:
+        return []
 
     if cmd_id == ControlCommands["ConnectUserAck"]:
         c = dv.add(0x18).read_byte_array(4)
@@ -186,7 +273,30 @@ def create_response_for_control_command(session, dv: DV) -> List[DV]:
         logger.debug("Video param set ack")
         return []
 
-    logger.info(f"Unhandled control command: 0x{cmd_id:x}")
+    # Capability-probe ACKs: surface payload for the UI / logs.
+    payload_hex = ""
+    if payload_len > 4 and dv.byte_length >= 20:
+        n = min(payload_len - 4, dv.byte_length - 20)
+        if n > 0:
+            payload_hex = bytes(dv.add(20).read_byte_array(n)).hex()
+    elif payload_len > 0 and dv.byte_length >= 16:
+        n = min(payload_len, dv.byte_length - 16)
+        payload_hex = bytes(dv.add(16).read_byte_array(n)).hex()
+
+    if cmd_id in PROBE_ACK_NAMES:
+        note = ""
+        if cmd_id == ControlCommands["SdInfoGetAck"] and payload_len <= 4:
+            note = "(empty — often means no SD / unsupported)"
+        record_probe_ack(session.dev_name, cmd_id, payload_hex, note)
+        return []
+
+    name = ControlCommandsByValue.get(cmd_id, f"0x{cmd_id:04x}")
+    logger.info(
+        f"Unhandled control command: {name} (0x{cmd_id:x}) "
+        f"payload[{len(payload_hex)//2}B]={payload_hex[:128]}{'…' if len(payload_hex) > 128 else ''}"
+    )
+    if payload_hex:
+        record_probe_ack(session.dev_name, cmd_id, payload_hex, "unhandled")
     return []
 
 
@@ -236,6 +346,10 @@ def _deal_with_data(session, dv: DV) -> None:
                 # skip 8 (drw header) + 32 (data frame)
                 data = dv.add(32 + 8).read_byte_array(to_read)
                 start_new_frame(data)
+                # stream_head_t; set after start_new_frame so "frame"
+                # listeners still see the previous frame's values.
+                session.cur_frame_sec = dv.add(8 + 8).read_u32le()
+                session.cur_frame_no = dv.add(8 + 12).read_u32le()
         else:
             logger.debug(f"Ignoring data frame with stream type {stream_type} - not implemented")
         return

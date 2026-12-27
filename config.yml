@@ -1,0 +1,8 @@
+http_server:
+  port: 5000
+logging:
+  level: info
+cameras: {}
+discovery_ips:
+- 192.168.10.255
+blacklisted_ips: []

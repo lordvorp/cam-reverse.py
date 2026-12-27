@@ -75,6 +75,9 @@ class DV:
     def write_u32(self, val: int) -> None:
         struct.pack_into(">I", self.buf, self.offset, val & 0xFFFFFFFF)
 
+    def write_u32le(self, val: int) -> None:
+        struct.pack_into("<I", self.buf, self.offset, val & 0xFFFFFFFF)
+
     def write_u64(self, val: int) -> None:
         struct.pack_into(">Q", self.buf, self.offset, val & 0xFFFFFFFFFFFFFFFF)
 

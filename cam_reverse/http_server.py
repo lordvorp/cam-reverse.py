@@ -19,6 +19,7 @@ from .discovery import discover_devices
 from .exif import add_exif_to_jpeg, create_exif_orientation
 from .impl import DevSerial
 from .logger import LOG_BUFFER, level_no, logger
+from .probes import PROBE_BUILDERS, probe_log, send_probes
 from .session import Handlers, Session, make_session, start_video_stream
 
 BOUNDARY = "a very good boundary line"
@@ -290,6 +291,43 @@ async def _handle_mirror(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
+async def _handle_probe(request: web.Request) -> web.Response:
+    """Fire capability probes (IR / light / SD / audio / opr-policy).
+
+    POST JSON ``{"cmds": ["ir","light","sd_info", ...]}`` or omit / empty for all.
+    """
+    dev_id = request.match_info["devId"]
+    s = sessions.get(dev_id)
+    if s is None:
+        return web.Response(status=404, text="unknown camera")
+    if not s.connected:
+        return web.Response(status=400, text="camera offline")
+    names = None
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict) and body.get("cmds"):
+            names = [str(x) for x in body["cmds"]]
+    sent = send_probes(s, names)
+    return web.json_response(
+        {
+            "sent": sent,
+            "available": list(PROBE_BUILDERS.keys()),
+            "hint": "Watch /logs or GET /api/probes for ACK payloads (allow ~1s).",
+        }
+    )
+
+
+async def _handle_probes_api(request: web.Request) -> web.Response:
+    dev_id = request.query.get("dev_id")
+    out = list(probe_log)
+    if dev_id:
+        out = [e for e in out if e.get("dev_id") == dev_id]
+    return web.json_response(out)
+
+
 async def _handle_camera(request: web.Request) -> web.StreamResponse:
     dev_id = request.match_info["devId"]
     s = sessions.get(dev_id)
@@ -414,6 +452,9 @@ def build_app() -> web.Application:
     app.router.add_get("/favicon.ico", _handle_favicon)
     app.router.add_get("/rotate/{devId}", _handle_rotate)
     app.router.add_get("/mirror/{devId}", _handle_mirror)
+    app.router.add_post("/api/cameras/{devId}/probe", _handle_probe)
+    app.router.add_get("/api/cameras/{devId}/probe", _handle_probe)
+    app.router.add_get("/api/probes", _handle_probes_api)
     app.router.add_get("/camera/{devId}", _handle_camera)
     app.router.add_get("/snapshot/{devId}", _handle_snapshot)
     app.router.add_get("/", _handle_index)

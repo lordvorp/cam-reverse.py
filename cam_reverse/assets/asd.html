@@ -19,11 +19,28 @@
   <main class="container">
     <div class="stage"><img src="/camera/${id}" alt="${name}"></div>
     <div class="toolbar">
-      <button class="btn" onclick="toggle_audio()" id="audio" disabled>🔇 Audio: disabled</button>
+      <button class="btn" onclick="toggle_audio()" id="audio" disabled>🔇 Enable audio</button>
       <button class="btn" onclick="fetch('/rotate/${id}')">⟳ Rotate</button>
       <button class="btn" onclick="fetch('/mirror/${id}')">⇋ Mirror</button>
       <button class="btn" onclick="reconnect()">↻ Reconnect</button>
       <button class="btn primary" onclick="save_settings()">💾 Save settings</button>
+    </div>
+
+    <div class="panel" style="margin-top:18px">
+      <h2>Capability probes</h2>
+      <p class="hint">Sends known control opcodes (IR cut, fill light, SD info, audio start, opr-policy). Watch results below and in <a href="/logs">Logs</a>. RTSP is not probed (set-only opcode; needs a capture).</p>
+      <div class="toolbar" style="margin-top:8px">
+        <button class="btn" onclick="probeOne('ir')">IR cut</button>
+        <button class="btn" onclick="probeOne('light')">Fill light</button>
+        <button class="btn" onclick="probeOne('sd_info')">SD info</button>
+        <button class="btn" onclick="probeOne('sd_recpolicy')">SD rec policy</button>
+        <button class="btn" onclick="probeOne('sd_recordsch')">SD schedule</button>
+        <button class="btn" onclick="probeOne('opr_policy')">Opr policy</button>
+        <button class="btn" onclick="probeOne('start_audio')">Start audio</button>
+        <button class="btn" onclick="probeOne('video_param')">Video param</button>
+        <button class="btn primary" onclick="probeAll()">Probe all</button>
+      </div>
+      <pre id="probe-out" class="hint" style="margin-top:12px;white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
     </div>
 
     <div class="panel" style="margin-top:18px">
@@ -70,23 +87,22 @@
     };
 
     var audio_context;
+    var audio_next_start = 0;
     const audio_button = document.getElementById('audio');
     audio_button.disabled = !${audio};
     update_audio_button();
 
     function setup_audio() {
       audio_context = new AudioContext();
-      const gain_node = audio_context.createGain(); // Declare gain node
-      const channels = 1;
+      const gain_node = audio_context.createGain();
       const sample_rate = 8000;
-      const audioBuffer = audio_context.createBuffer(channels, 960, sample_rate); // 960??
 
       audio_context.onstatechange = () => {
         console.log("Audio state is now ", audio_context.state);
         update_audio_button(audio_context.state == "running");
       };
 
-      gain_node.connect(audio_context.destination); // Connect gain node to speakers
+      gain_node.connect(audio_context.destination);
       audio_context.resume();
 
       const evtSource = new EventSource("/audio/${id}");
@@ -96,30 +112,32 @@
       evtSource.onerror = (e) => {
         console.log("evtsource error", e);
       }
-      let endsAt = 0;
-      let startAt = 0;
       evtSource.onmessage = (e) => {
-        const nowBuffering = audioBuffer.getChannelData(0);
+        if (!audio_context || audio_context.state !== "running") return;
         const u8 = Uint8Array.from(atob(e.data), c => c.charCodeAt(0));
-        new Int16Array(u8).map(alaw_to_s16).forEach((el, i) => nowBuffering[i] = el / 0x8000);
+        if (u8.length === 0) return;
+        const buf = audio_context.createBuffer(1, u8.length, sample_rate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < u8.length; i++) {
+          ch[i] = alaw_to_s16(u8[i]) / 0x8000;
+        }
 
         const source_node = audio_context.createBufferSource();
-        source_node.buffer = audioBuffer;
+        source_node.buffer = buf;
         source_node.connect(gain_node);
-        const now = Date.now();
-        if (now > endsAt) { // lost packets
-          startAt = 0;
-        } else {
-          startAt += audioBuffer.duration;
-        }
-        source_node.start(startAt);
-        endsAt = now + audioBuffer.duration * 1000;
+        // Schedule on the AudioContext clock. start(0) is wall-clock 0 of
+        // the context, not "now" — after a few hundred ms that time is in
+        // the past and the browser silently drops the whole buffer.
+        const now = audio_context.currentTime;
+        if (audio_next_start < now) audio_next_start = now;
+        source_node.start(audio_next_start);
+        audio_next_start += buf.duration;
       };
     }
 
     function update_audio_button(on) {
       if (${audio}) {
-        audio_button.innerText = on ? "🔊 Audio: on" : "🔇 Audio: off";
+        audio_button.innerText = on ? "🔊 Audio: on" : "🔇 Enable audio";
       }
     }
 
@@ -160,6 +178,53 @@
       }
     }
 
+    async function probeOne(cmd) {
+      try {
+        const r = await fetch("/api/cameras/${id}/probe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cmds: [cmd] }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        toast("Sent probe: " + cmd);
+        setTimeout(refreshProbes, 800);
+      } catch (e) {
+        toast("Probe failed: " + e.message, true);
+      }
+    }
+
+    async function probeAll() {
+      try {
+        const r = await fetch("/api/cameras/${id}/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (!r.ok) throw new Error(await r.text());
+        const j = await r.json();
+        toast("Sent " + (j.sent || []).length + " probes");
+        setTimeout(refreshProbes, 1200);
+      } catch (e) {
+        toast("Probe failed: " + e.message, true);
+      }
+    }
+
+    async function refreshProbes() {
+      const el = document.getElementById("probe-out");
+      if (!el) return;
+      try {
+        const rows = await (await fetch("/api/probes?dev_id=" + encodeURIComponent("${id}"))).json();
+        if (!rows.length) {
+          el.textContent = "No probe ACKs yet.";
+          return;
+        }
+        el.textContent = rows.slice(-20).map((e) => {
+          const note = e.note ? " " + e.note : "";
+          return e.cmd + " 0x" + Number(e.cmd_id).toString(16) + note + "\n  " + (e.payload_hex || "(empty)");
+        }).join("\n");
+      } catch (e) {
+        el.textContent = "Could not load probes: " + e.message;
+      }
+    }
+    refreshProbes();
+    setInterval(refreshProbes, 3000);
+
     function toggle_audio() {
       if (audio_context == undefined) {
         setup_audio();
@@ -170,6 +235,7 @@
         return;
       }
       if (audio_context.state == "suspended") {
+        audio_next_start = 0;
         audio_context.resume();
         return;
       }

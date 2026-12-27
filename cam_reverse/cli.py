@@ -13,6 +13,7 @@ from .version import startup_line
 from .pair import pair
 from .audio_only import main as audio_main
 from .listen import run_listen
+from .sd import run_sd
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,23 @@ def _build_parser() -> argparse.ArgumentParser:
     p_audio.add_argument("--out-dir", help="directory to write raw audio chunks")
     p_audio.add_argument("--log-level", default="info")
     p_audio.add_argument("--discovery_ip", help="Camera discovery IP address")
+
+    p_sd = sub.add_parser("sd", help="SD card: clock, record, list, download")
+    p_sd.add_argument("action", choices=["info", "settime", "record", "list", "download"])
+    p_sd.add_argument("--config_file")
+    p_sd.add_argument("--discovery_ip", help="Camera discovery IP address")
+    p_sd.add_argument("--dev_id", help="Only talk to this camera")
+    p_sd.add_argument("--log_level", "--log-level", dest="log_level", default="info")
+    p_sd.add_argument("--name", action="append", default=[], help="Recording to download (repeatable)")
+    p_sd.add_argument("--all", action="store_true", help="Download every recording")
+    p_sd.add_argument("--out", help="Output file (one recording) or directory")
+    p_sd.add_argument("--pictures", action="store_true", help="List pictures instead of recordings")
+    p_sd.add_argument(
+        "--no-set-time",
+        dest="set_time",
+        action="store_false",
+        help="Do not set the camera clock before recording (it resets to 1970 on power-up)",
+    )
 
     p_listen = sub.add_parser("listen", help="camera mic → STT → Ollama chat")
     p_listen.add_argument("--config_file")
@@ -105,6 +123,20 @@ def main(argv=None) -> None:
         logger.info(startup_line())
         try:
             asyncio.run(audio_main(out_dir=args.out_dir))
+        except KeyboardInterrupt:
+            pass
+
+    elif args.command == "sd":
+        if args.config_file is not None:
+            settings.load_config(args.config_file)
+        if args.discovery_ip is not None:
+            settings.config["discovery_ips"] = [args.discovery_ip]
+        build_logger(args.log_level, None)
+        logger.info(startup_line())
+        try:
+            asyncio.run(
+                run_sd(args.action, args.dev_id, args.name, args.all, args.out, args.pictures, args.set_time)
+            )
         except KeyboardInterrupt:
             pass
 

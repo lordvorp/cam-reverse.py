@@ -1,0 +1,13 @@
+{
+  "name": "@local/openclaw-cam-mic",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Thin OpenClaw plugin: consume cam-reverse PCM SSE mic and feed Talk. Does not speak PPPP.",
+  "openclaw": {
+    "extensions": ["./index.ts"],
+    "compat": {
+      "pluginApi": ">=2026.3.24-beta.2"
+    }
+  }
+}

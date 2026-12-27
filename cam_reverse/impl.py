@@ -53,6 +53,85 @@ def SendIRToggle(session) -> DV:
     return make_data_read_write(session, ControlCommands["IRToggle"], None)
 
 
+def SendLightFill(session) -> DV:
+    return make_data_read_write(session, ControlCommands["LightFill"], None)
+
+
+def SendStartAudio(session) -> DV:
+    return make_data_read_write(session, ControlCommands["StartAudio"], None)
+
+
+def SendStopAudio(session) -> DV:
+    return make_data_read_write(session, ControlCommands["StopAudio"], None)
+
+
+def SendSdInfoGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["SdInfoGet"], None)
+
+
+def SendSdRecPolicyGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["SdRecPolicyGet"], None)
+
+
+def SendSdRecordSchGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["SdRecordSchGet"], None)
+
+
+def SendSdRecordingNow(session) -> DV:
+    return make_data_read_write(session, ControlCommands["SdRecordingNow"], None)
+
+
+def _page_request(page_index: int, page_size: int) -> DV:
+    # An empty payload returns an empty listing; the page index is required.
+    payload = DV.alloc(8)
+    payload.write_u32le(page_index)
+    payload.add(4).write_u32le(page_size)
+    return payload
+
+
+def SendSdRecordFileGet(session, page_index: int = 0, page_size: int = 20) -> DV:
+    return make_data_read_write(session, ControlCommands["SdRecordFileGet"], _page_request(page_index, page_size))
+
+
+def SendSdPicFileGet(session, page_index: int = 0, page_size: int = 20) -> DV:
+    return make_data_read_write(session, ControlCommands["SdPicFileGet"], _page_request(page_index, page_size))
+
+
+def SendPlaybackStart(session, filename: str, offset: int = 0) -> DV:
+    # fileinfo_t in types/all.h
+    payload = DV.alloc(4 + 0x100)
+    payload.write_u32le(offset)
+    payload.add(4).write_byte_array(_str2byte(filename))
+    return make_data_read_write(session, ControlCommands["PlaybackStart"], payload)
+
+
+def SendPlaybackStop(session) -> DV:
+    return make_data_read_write(session, ControlCommands["PlaybackStop"], None)
+
+
+def SendDatetimeSet(session, now: int, tz: int = 0, ntp_enable: bool = False) -> DV:
+    # datetime_t in types/all.h. The camera reports back `now` + 8h (CST) and
+    # turns NTP back on regardless of ntp_enable.
+    payload = DV.alloc(16 + 64)
+    payload.write_u32le(now)
+    payload.add(4).write_u32le(tz)
+    payload.add(8).write_u32le(1 if ntp_enable else 0)
+    payload.add(12).write_u32le(0)  # daylight
+    return make_data_read_write(session, ControlCommands["DatetimeSet"], payload)
+
+
+def SendDatetimeGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["DatetimeGet"], None)
+
+
+def SendOprPolicyGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["OprPolicyGet"], None)
+
+
+def SendVideoParamGet(session) -> DV:
+    return make_data_read_write(session, ControlCommands["VideoParamGet"], None)
+
+
 def SendDevStatus(session) -> DV:
     return make_data_read_write(session, ControlCommands["DevStatus"], None)
 

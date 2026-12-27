@@ -1,0 +1,29 @@
+{
+  "id": "cam-mic",
+  "name": "Camera Mic (PPPP via cam-reverse)",
+  "description": "Feeds OpenClaw Talk from a cam-reverse PCM SSE microphone publisher. Protocol stays in Python.",
+  "activation": {
+    "onStartup": false
+  },
+  "enabledByDefault": false,
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "micUrl": {
+        "type": "string",
+        "description": "PCM SSE URL, e.g. http://127.0.0.1:5000/mic/TBAT…/pcm"
+      },
+      "sessionKey": {
+        "type": "string",
+        "default": "main"
+      },
+      "talkMode": {
+        "type": "string",
+        "enum": ["transcription", "realtime"],
+        "default": "transcription"
+      }
+    },
+    "required": ["micUrl"]
+  }
+}

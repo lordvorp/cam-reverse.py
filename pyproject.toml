@@ -21,7 +21,7 @@ listen = ["faster-whisper>=1.0", "numpy"]
 "cam-reverse.py" = "cam_reverse.cli:main"
 
 [tool.setuptools]
-packages = ["cam_reverse"]
+packages = ["cam_reverse", "cam_reverse.mic", "cam_reverse.mic.sinks"]
 
 [tool.setuptools.package-data]
 cam_reverse = ["assets/*"]

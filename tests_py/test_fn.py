@@ -9,6 +9,10 @@ from cam_reverse.dataview import DV
 from cam_reverse.handlers import parse_dev_status_ack, parse_list_wifi
 from cam_reverse.impl import (
     SendDevStatus,
+    SendIRToggle,
+    SendLightFill,
+    SendSdInfoGet,
+    SendStartAudio,
     SendStartVideo,
     SendUsrChk,
     SendWifiDetails,
@@ -141,6 +145,14 @@ def test_builds_send_usr_chk():
 def test_builds_send_start_video():
     got = SendStartVideo(_sess(0, (1, 2, 3, 4)))
     assert got.to_bytes().hex() == "f1d00010d1000000110a10300400000001020304"
+
+
+def test_builds_probe_commands_null_payload():
+    ticket = (1, 2, 3, 4)
+    assert SendIRToggle(_sess(0, ticket)).to_bytes().hex() == "f1d00010d1000000110a0a300400000001020304"
+    assert SendLightFill(_sess(0, ticket)).to_bytes().hex() == "f1d00010d1000000110a0b300400000001020304"
+    assert SendSdInfoGet(_sess(0, ticket)).to_bytes().hex() == "f1d00010d1000000110a04200400000001020304"
+    assert SendStartAudio(_sess(0, ticket)).to_bytes().hex() == "f1d00010d1000000110a00300400000001020304"
 
 
 def test_builds_send_dev_status():

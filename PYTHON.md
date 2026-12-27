@@ -46,6 +46,7 @@ discovery against the asyncio mock camera in `cam_reverse/mock_server.py`.
 | `http_server.py` | aiohttp; per-client `asyncio.Queue` bridges the sync `frame`/`audio` events to async writes |
 | `event_emitter.py` | tiny synchronous `on`/`emit` |
 | `pair.py` / `capture_single.py` | the `pair` and `frame` subcommands |
+| `sd.py` | the `sd` subcommand: camera clock, record-now, list and download SD recordings (no live video during control) |
 | `cli.py` | argparse entry point (`cam-reverse.py`) |
 
 ### Things to know

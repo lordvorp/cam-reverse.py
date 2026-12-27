@@ -87,6 +87,8 @@ class Session:
         self.started = False
         self.unacked_drw: Dict[int, dict] = {}
         self.cur_image: List[bytes] = []
+        self.cur_frame_no = -1
+        self.cur_frame_sec = 0
         self.rcv_seq_id = 0
         self.frame_is_bad = False
         self.frame_was_fixed = False
