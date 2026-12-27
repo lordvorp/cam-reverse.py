@@ -19,6 +19,21 @@ Per pictures of the [X5](https://github.com/DavidVentura/cam-reverse/blob/master
 - Rotation / mirroring of video streams
 - Friendly names for cameras
 - Ability to configure "blank" cameras with Wifi settings
+- SD card clock, record, list, and download of recordings
+- Audio-only capture, listen (speech-to-text to Ollama), and a mic bridge for later OpenClaw Talk use
+
+## Local differences
+
+This checkout is the Python port from [adlerweb/cam-reverse.py](https://github.com/adlerweb/cam-reverse.py), with these additions on top of that stock tree:
+
+- **`sd` command.** `info`, `settime`, `record`, `list`, and `download`. The camera clock resets to 1970 on power-up, so `record` sets the clock first unless `--no-set-time` is passed. Download plays the recording back over the same framed-JPEG path as live video and writes MP4 when `ffmpeg` is present, otherwise raw `.mjpeg`. Stop `http_server` before using `sd`; control replies get lost while live video is streaming.
+- **`audio` command.** Audio-only session that can write raw camera audio chunks.
+- **`listen` command.** Camera mic to Whisper speech-to-text to a local Ollama chat. Needs the optional extra: `pip install -e ".[listen]"`.
+- **Mic package.** `cam_reverse.mic` converts camera A-law audio to PCM and can publish it for a file sink or a later OpenClaw Talk feeder. The OpenClaw plugin under `openclaw-plugin/cam-mic` is still a stub.
+- **HTTP probes and UI.** The web UI can poke IR, light, SD, audio, and operate-policy commands without a second session.
+- **Dissector.** `dissector.lua` covers the extra SD, playback, and datetime commands used above.
+
+The stock Python port did not include `sd.py`, `listen.py`, or `cam_reverse/mic/`.
 
 ## Installing
 
@@ -101,6 +116,23 @@ You must restart the HTTP server for changes to the settings file to take effect
 
 ```bash
 cam-reverse.py frame --discovery_ip 192.168.40.104 --out out.jpg
+```
+
+### SD recordings
+
+```bash
+cam-reverse.py sd info --discovery_ip 192.168.40.104
+cam-reverse.py sd settime --discovery_ip 192.168.40.104
+cam-reverse.py sd record --discovery_ip 192.168.40.104
+cam-reverse.py sd list --discovery_ip 192.168.40.104
+cam-reverse.py sd download --all --out recordings/ --discovery_ip 192.168.40.104
+```
+
+### Listen
+
+```bash
+.venv/bin/pip install -e ".[listen]"
+cam-reverse.py listen --discovery_ip 192.168.40.104 --ollama-url http://cypher:11434
 ```
 
 ### Running as a service

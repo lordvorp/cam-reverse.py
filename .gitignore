@@ -10,3 +10,8 @@ cameras.txt
 __pycache__/
 *.egg-info/
 .pytest_cache/
+
+# Local captures and agent scratch, not for the public fork.
+cam_long.pcap
+.superpowers/
+a9.txt
